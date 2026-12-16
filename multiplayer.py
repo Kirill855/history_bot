@@ -1,4 +1,5 @@
 import asyncio
+import logging
 
 from aiogram import Router, F
 from aiogram.types import (
@@ -16,6 +17,7 @@ from db import get_question, add_result
 from game import check_year, check_event, parse_year, plural_points
 from handlers import POINTS_YEAR, POINTS_EVENT
 
+logger = logging.getLogger(__name__)
 router = Router()
 
 
@@ -171,8 +173,14 @@ async def cb_leave(callback: CallbackQuery):
 
 
 async def send_question(bot, lobby):
-    q = lobby.pick_question()
+    try:
+        q = lobby.pick_question()
+    except Exception as e:
+        logger.exception(f"pick_question error: {e}")
+        q = None
+
     if not q:
+        logger.warning(f"Lobby {lobby.code}: no questions left")
         for uid in lobby.players:
             try:
                 await bot.send_message(uid, "⚠️ Свитки с вопросами иссякли. Завершаем поход.")
@@ -189,6 +197,7 @@ async def send_question(bot, lobby):
             f"видение {lobby.question_in_round}/{QUESTIONS_PER_ROUND}"
         )
 
+    sent_any = False
     for uid in lobby.players:
         lobby.stage[uid] = "event"
         try:
@@ -202,20 +211,37 @@ async def send_question(bot, lobby):
                     f"⏱ {QUESTION_TIMEOUT} сек."
                 ),
             )
+            sent_any = True
         except FileNotFoundError:
-            await bot.send_message(uid, f"⚠️ Свиток с видением #{q['id']} утерян.")
+            logger.error(f"Image not found: {q['image_path']}")
+            try:
+                await bot.send_message(uid, f"⚠️ Свиток с видением #{q['id']} утерян.")
+            except Exception:
+                pass
+        except Exception as e:
+            logger.exception(f"send_photo error for {uid}: {e}")
+
+    if not sent_any:
+        logger.error(f"Lobby {lobby.code}: failed to send question to any player")
+        return
 
     lobby.start_timer(timeout_round(bot, lobby))
 
 
 async def timeout_round(bot, lobby):
+    logger.info(f"timeout_round start for lobby {lobby.code}")
     try:
         await asyncio.sleep(QUESTION_TIMEOUT)
     except asyncio.CancelledError:
+        logger.info(f"timeout_round cancelled for lobby {lobby.code}")
         return
 
     if lobby.question_closed:
+        logger.info(f"timeout_round: already closed for lobby {lobby.code}")
         return
+
+    lobby.question_closed = True
+    logger.info(f"timeout_round: closing question for lobby {lobby.code}")
 
     not_answered = [uid for uid in lobby.players if uid not in lobby.answers_year]
     for uid in not_answered:
@@ -230,67 +256,23 @@ async def timeout_round(bot, lobby):
         except Exception:
             pass
 
-    await score_question(bot, lobby)
+    await score_question(bot, lobby, already_closed=True)
 
 
-@router.message(F.text & ~F.text.startswith("/"), in_active_lobby)
-async def handle_lobby_answer(message: Message):
-    code = USER_LOBBY.get(message.from_user.id)
-    if not code:
-        return
-    lobby = get_lobby(code)
-    if not lobby or not lobby.started or lobby.question_closed:
-        return
-
-    uid = message.from_user.id
-    stage = lobby.stage.get(uid, "event")
-    text = message.text or ""
-
-    if stage == "event":
-        if len(text.strip()) < 2:
-            await message.answer("🤔 Слишком короткий ответ. Введи событие.")
+async def score_question(bot, lobby, already_closed: bool = False):
+    logger.info(f"score_question start for lobby {lobby.code}, closed={lobby.question_closed}")
+    if not already_closed:
+        if lobby.question_closed:
+            logger.info(f"score_question: already closed, skipping")
             return
-        lobby.answers_event[uid] = text.strip()
-        lobby.stage[uid] = "year"
-        await message.answer(
-            f"📝 Событие принято: {text.strip()}\n\n"
-            f"📅 Шаг 2 из 2. Теперь введи год.\n"
-            f"Например: 1961"
-        )
-        return
+        lobby.question_closed = True
 
-    if stage == "year":
-        year = parse_year(text)
-        if year is None:
-            await message.answer("🤔 Введи год числом (3–4 цифры), например 1961 или 453")
-            return
-        rest = text.replace(str(year), "").strip(" —-–:.,")
-        if rest and rest.lower() not in ("г", "г.", "год", "году", "гг"):
-            await message.answer("🤔 Введи только год, без лишних слов. Например: 1961")
-            return
-        lobby.answers_year[uid] = str(year)
-        lobby.stage[uid] = "done"
-        await message.answer("✅ Ответ принят. Ждём соратников...")
-        if lobby.all_answered():
-            lobby.cancel_timer()
-            await score_question(message.bot, lobby)
-        return
-
-    if stage == "done":
-        await message.answer("📜 Ты уже дал ответ. Ждём соратников.")
-        return
-
-    await message.answer("🤔 Что-то пошло не так. Жди следующий вопрос.")
-
-
-async def score_question(bot, lobby):
-    if lobby.question_closed:
-        return
-    lobby.question_closed = True
     lobby.cancel_timer()
 
     q = get_question(lobby.current_qid)
     if not q:
+        logger.error(f"score_question: question not found for qid={lobby.current_qid}")
+        await advance_lobby_question(bot, lobby)
         return
 
     keywords = [k for k in (q["keywords"] or "").split(",") if k.strip()]
@@ -312,10 +294,16 @@ async def score_question(bot, lobby):
 
         lobby.scores[uid] += pts
         lobby.round_scores[uid] += pts
-        add_result(uid, pts > 0, pts)
+        try:
+            add_result(uid, pts > 0, pts)
+        except Exception as e:
+            logger.exception(f"add_result error: {e}")
         results[uid] = (year_ok, event_ok, pts)
 
-    await send_correct_answer(bot, lobby, q, results)
+    try:
+        await send_correct_answer(bot, lobby, q, results)
+    except Exception as e:
+        logger.exception(f"send_correct_answer error: {e}")
 
     lines = [f"🏁 Видение {lobby.question_in_round}/{QUESTIONS_PER_ROUND} завершено\n"]
     for uid, name in lobby.players.items():
@@ -334,13 +322,20 @@ async def score_question(bot, lobby):
         except Exception:
             pass
 
+    await advance_lobby_question(bot, lobby)
+
+
+async def advance_lobby_question(bot, lobby):
+    logger.info(f"advance_lobby_question for lobby {lobby.code}")
     lobby.question_in_round += 1
     lobby.total_asked += 1
 
     if lobby.question_in_round <= QUESTIONS_PER_ROUND:
+        logger.info(f"advance_lobby_question: sending next question {lobby.question_in_round}")
         await send_question(bot, lobby)
         return
 
+    logger.info(f"advance_lobby_question: round finished, calling after_round_finished")
     await after_round_finished(bot, lobby)
 
 
@@ -373,6 +368,7 @@ async def send_correct_answer(bot, lobby, q, results):
 
 
 async def after_round_finished(bot, lobby):
+    logger.info(f"after_round_finished for lobby {lobby.code}")
     leaders = lobby.leaders()
 
     if lobby.is_tiebreak:
@@ -465,6 +461,7 @@ async def send_round_summary(bot, lobby):
 
 
 async def finish_game(bot, lobby):
+    logger.info(f"finish_game for lobby {lobby.code}")
     ranking = sorted(lobby.players.items(), key=lambda x: -lobby.scores[x[0]])
     if not ranking:
         delete_lobby(lobby.code)
@@ -486,3 +483,53 @@ async def finish_game(bot, lobby):
         except Exception:
             pass
     delete_lobby(lobby.code)
+
+
+@router.message(F.text & ~F.text.startswith("/"), in_active_lobby)
+async def handle_lobby_answer(message: Message):
+    code = USER_LOBBY.get(message.from_user.id)
+    if not code:
+        return
+    lobby = get_lobby(code)
+    if not lobby or not lobby.started or lobby.question_closed:
+        return
+
+    uid = message.from_user.id
+    stage = lobby.stage.get(uid, "event")
+    text = message.text or ""
+
+    if stage == "event":
+        if len(text.strip()) < 2:
+            await message.answer("🤔 Слишком короткий ответ. Введи событие.")
+            return
+        lobby.answers_event[uid] = text.strip()
+        lobby.stage[uid] = "year"
+        await message.answer(
+            f"📝 Событие принято: {text.strip()}\n\n"
+            f"📅 Шаг 2 из 2. Теперь введи год.\n"
+            f"Например: 1961"
+        )
+        return
+
+    if stage == "year":
+        year = parse_year(text)
+        if year is None:
+            await message.answer("🤔 Введи год числом (3–4 цифры), например 1961 или 453")
+            return
+        rest = text.replace(str(year), "").strip(" —-–:.,")
+        if rest and rest.lower() not in ("г", "г.", "год", "году", "гг"):
+            await message.answer("🤔 Введи только год, без лишних слов. Например: 1961")
+            return
+        lobby.answers_year[uid] = str(year)
+        lobby.stage[uid] = "done"
+        await message.answer("✅ Ответ принят. Ждём соратников...")
+        if lobby.all_answered():
+            lobby.cancel_timer()
+            await score_question(message.bot, lobby)
+        return
+
+    if stage == "done":
+        await message.answer("📜 Ты уже дал ответ. Ждём соратников.")
+        return
+
+    await message.answer("🤔 Что-то пошло не так. Жди следующий вопрос.")
