@@ -407,3 +407,84 @@ async def after_round_finished(bot, lobby):
         except Exception:
             pass
         return
+
+    if len(leaders) > 1:
+        await start_tiebreak(bot, lobby, leaders)
+        return
+    await finish_game(bot, lobby)
+
+@router.callback_query(F.data.startswith("lobby_round:"))
+async def cb_next_round(callback: CallbackQuery):
+    code = callback.data.split(":", 1)[1]
+    lobby = get_lobby(code)
+    if not lobby:
+        await callback.answer("Отряд не найден")
+        return
+    if callback.from_user.id != lobby.host_id:
+        await callback.answer("Только вождь", show_alert=True)
+        return
+    await callback.answer("В путь!")
+    await send_question(callback.bot, lobby)
+
+async def start_tiebreak(bot, lobby, leaders):
+    lobby.is_tiebreak = True
+    lobby.round_num += 1
+    lobby.question_in_round = 1
+    lobby.round_scores = {uid: 0 for uid in lobby.players}
+
+    names = ", ".join(lobby.players[uid] for uid in leaders)
+    text = (
+        f"⚖️ **Равная слава!** Лидеры: {names}\n"
+        f"📊 Баллы: {lobby.scores[leaders[0]]}\n\n"
+        f"📜 Назначается дополнительный раунд — {QUESTIONS_PER_ROUND} видений.\n"
+        f"Победитель определится в честном поединке!"
+    )
+    for uid in lobby.players:
+        try:
+            await bot.send_message(uid, text)
+        except Exception:
+            pass
+    await send_question(bot, lobby)
+
+async def send_round_summary(bot, lobby):
+    prefix = (
+        "⚖️ **Дополнительный раунд**"
+        if lobby.is_tiebreak
+        else f"📦 **Эпоха {lobby.round_num}/{ROUNDS_PER_GAME} завершена!**"
+    )
+    lines = [f"{prefix}\n"]
+    lines.append("📜 Баллы за эпоху:")
+    for uid, name in sorted(lobby.players.items(), key=lambda x: -lobby.round_scores[x[0]]):
+        lines.append(f"• {name}: +{lobby.round_scores[uid]}")
+    lines.append("\n🏆 Общая слава:")
+    for uid, name in sorted(lobby.players.items(), key=lambda x: -lobby.scores[x[0]]):
+        lines.append(f"• {name}: {lobby.scores[uid]}")
+    text = "\n".join(lines)
+    for uid in lobby.players:
+        try:
+            await bot.send_message(uid, text)
+        except Exception:
+            pass
+
+async def finish_game(bot, lobby):
+    ranking = sorted(lobby.players.items(), key=lambda x: -lobby.scores[x[0]])
+    if not ranking:
+        delete_lobby(lobby.code)
+        return
+
+    winner_id, winner_name = ranking[0]
+    tb_note = " (с дополнительным раундом)" if lobby.is_tiebreak else ""
+    lines = [f"🏆 **Поход завершён!**{tb_note}\n", "📜 **Летопись похода:**"]
+    for i, (uid, name) in enumerate(ranking, 1):
+        medal = "🥇" if i == 1 else "🥈" if i == 2 else "🥉" if i == 3 else f"{i}."
+        lines.append(f"{medal} {name} — {lobby.scores[uid]} {plural_points(lobby.scores[uid])}")
+    lines.append(f"\n👑 **Победитель: {winner_name}**\n")
+    lines.append("Да впишут его имя в анналы истории! 📖")
+
+    text = "\n".join(lines)
+    for uid in list(lobby.players):
+        try:
+            await bot.send_message(uid, text)
+        except Exception:
+            pass
+    delete_lobby(lobby.code)

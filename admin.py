@@ -28,12 +28,12 @@ router.callback_query.filter(lambda c: is_admin(c.from_user.id))
 @router.message(Command("admin"))
 async def cmd_admin(message: Message):
     await message.answer(
-        "🛠 Админ-панель\n\n"
-        "/add — добавить вопрос\n"
-        "/list — список вопросов\n"
-        "/del <id> — удалить вопрос\n"
-        "/stats — статистика\n"
-        "/cancel — отменить действие"
+        "🛠 **Скрижали власти**\n\n"
+        "📜 /add — вписать новое видение\n"
+        "📖 /list — список видений\n"
+        "🗑 /del <id> — стереть видение\n"
+        "📊 /stats — летопись игры\n"
+        "❌ /cancel — отменить действие"
     )
 
 @router.message(Command("cancel"))
@@ -47,7 +47,7 @@ async def cmd_cancel(message: Message, state: FSMContext):
 async def cmd_add(message: Message, state: FSMContext):
     await state.set_state(AddQuestion.waiting_photo)
     await message.answer(
-        "📸 Пришли картинку для вопроса.\n"
+        "📸 Пришли образ минувшей эпохи.\n"
         "Можно фото или файлом. Отмена — /cancel"
     )
 
@@ -62,7 +62,7 @@ async def got_photo(message: Message, state: FSMContext):
 
     await state.update_data(file_id=file_id, ext=ext)
     await state.set_state(AddQuestion.waiting_year)
-    await message.answer("✅ Картинка получена. Пришли **год** (число, например `1961`).")
+    await message.answer("✅ Образ получен. Пришли **год** (число, например `1961`).")
 
 @router.message(AddQuestion.waiting_photo)
 async def photo_wrong(message: Message):
@@ -124,12 +124,12 @@ async def got_tolerance(message: Message, state: FSMContext):
     await message.answer_photo(
         data["file_id"],
         caption=(
-            f"Проверь вопрос:\n\n"
+            f"📜 Проверь видение:\n\n"
             f"📅 Год: **{data['year']}**\n"
             f"📝 Событие: {data['event']}\n"
             f"🔑 Ключевые слова: {data['keywords'] or '—'}\n"
             f"🎯 Допуск: ±{data['year_tolerance']}\n\n"
-            f"Сохранить? Напиши `да` или `нет`"
+            f"Вписать в анналы? Напиши `да` или `нет`"
         )
     )
 
@@ -166,7 +166,7 @@ async def got_confirm(message: Message, state: FSMContext):
         year_tolerance=data["year_tolerance"],
         added_by=message.from_user.id,
     )
-    await message.answer(f"✅ Вопрос #{qid} сохранён!")
+    await message.answer(f"✅ Видение #{qid} вписано в анналы!")
 
 # ---------- /list /del /stats ----------
 
@@ -174,10 +174,10 @@ async def got_confirm(message: Message, state: FSMContext):
 async def cmd_list(message: Message):
     qs = get_all_questions()
     if not qs:
-        await message.answer("Вопросов пока нет. Добавь через /add")
+        await message.answer("Видений пока нет. Добавь через /add")
         return
 
-    lines = [f"Всего вопросов: {len(qs)}\n"]
+    lines = [f"Всего видений: {len(qs)}\n"]
     for q in qs[:50]:
         kw = q["keywords"] or "—"
         lines.append(
@@ -196,15 +196,15 @@ async def cmd_del(message: Message):
         return
     qid = int(parts[1])
     if delete_question(qid):
-        await message.answer(f"🗑 Вопрос #{qid} удалён.")
+        await message.answer(f"🗑 Видение #{qid} стёрто из анналов.")
     else:
-        await message.answer(f"Вопрос #{qid} не найден.")
+        await message.answer(f"Видение #{qid} не найдено.")
 
 @router.message(Command("stats"))
 async def cmd_stats(message: Message):
     total_q = count_questions()
     top = get_top_users(5)
-    text = f"📊 Статистика\n\nВопросов в базе: {total_q}\n\n🏆 Топ игроков:\n"
+    text = f"📊 **Летопись игры**\n\nВидений в анналах: {total_q}\n\n🏆 **Сильнейшие странники:**\n"
     if not top:
         text += "Пока никто не играл."
     else:
