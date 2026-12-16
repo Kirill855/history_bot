@@ -26,8 +26,6 @@ class SoloGame(StatesGroup):
     waiting_year = State()
 
 
-# ---------- Команды ----------
-
 @router.message(CommandStart())
 async def cmd_start(message: Message):
     get_user(message.from_user.id, message.from_user.username or "")
@@ -85,6 +83,7 @@ async def cmd_play(message: Message, state: FSMContext):
         current_qid=None,
         user_year=None,
         user_event=None,
+        question_closed=False,
     )
     await message.answer(
         f"🎯 Одиночное путешествие во времени\n\n"
@@ -109,14 +108,12 @@ async def cmd_stop(message: Message, state: FSMContext):
     await message.answer("🛑 Путешествие прервано. /play — начать заново.")
 
 
-# ---------- Одиночная игра ----------
-
 async def send_solo_question(message: Message, state: FSMContext):
     data = await state.get_data()
     used = set(data.get("used_ids", []))
     pool = [q for q in get_all_questions() if q["id"] not in used]
     if not pool:
-        await message.answer("⚠️ Свитки с вопросами иссякли.")
+        await message.answer("⚠️ Свитки с вопросами иссякли. Добавь ещё вопросы через админку (/add).")
         await state.clear()
         return
 
@@ -191,10 +188,7 @@ async def solo_timeout(message: Message, state: FSMContext, qid: int):
         if year_ok:
             points += POINTS_YEAR
 
-    if points > 0:
-        add_result(message.from_user.id, True, points)
-    else:
-        add_result(message.from_user.id, False, 0)
+    add_result(message.from_user.id, points > 0, points)
     mark_answered(message.from_user.id, q["id"])
 
     lines = [
@@ -218,7 +212,7 @@ async def handle_solo_event(message: Message, state: FSMContext):
     if message.from_user.id in USER_LOBBY:
         return
     data = await state.get_data()
-    if not data.get("in_game"):
+    if not data.get("in_game") or data.get("question_closed"):
         return
 
     event_text = (message.text or "").strip()
@@ -240,10 +234,7 @@ async def handle_solo_year(message: Message, state: FSMContext):
     if message.from_user.id in USER_LOBBY:
         return
     data = await state.get_data()
-    if not data.get("in_game"):
-        return
-
-    if data.get("question_closed"):
+    if not data.get("in_game") or data.get("question_closed"):
         return
 
     q = get_question(data.get("current_qid"))
@@ -267,7 +258,7 @@ async def handle_solo_year(message: Message, state: FSMContext):
     if task and not task.done():
         task.cancel()
 
-    await state.update_data(question_closed=True)
+    await state.update_data(question_closed=True, user_year=year)
 
     event_text = data.get("user_event") or ""
     keywords = [k for k in (q["keywords"] or "").split(",") if k.strip()]

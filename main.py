@@ -22,14 +22,15 @@ from multiplayer import router as mp_router
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher(storage=MemoryStorage())
 
+# Сначала одиночная игра (у неё есть FSM состояния), затем админка и мультиплеер
+dp.include_router(game_router)
 dp.include_router(admin_router)
 dp.include_router(mp_router)
-dp.include_router(game_router)
 
-# ---------- HTTP health endpoint для Render / UptimeRobot ----------
 
 async def health(request):
     return web.Response(text="ok")
+
 
 async def start_http_server():
     app = web.Application()
@@ -42,7 +43,6 @@ async def start_http_server():
     await site.start()
     logging.info(f"HTTP health server started on :{port}")
 
-# ---------- Запуск ----------
 
 async def main():
     logging.info("Starting bot...")
@@ -54,6 +54,7 @@ async def main():
     await start_http_server()
     logging.info("Starting polling...")
     await dp.start_polling(bot)
+
 
 if __name__ == "__main__":
     try:

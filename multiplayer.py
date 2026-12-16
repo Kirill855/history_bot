@@ -19,6 +19,14 @@ from handlers import POINTS_YEAR, POINTS_EVENT
 router = Router()
 
 
+def in_active_lobby(message: Message) -> bool:
+    code = USER_LOBBY.get(message.from_user.id)
+    if not code:
+        return False
+    lobby = get_lobby(code)
+    return bool(lobby and lobby.started and not lobby.question_closed)
+
+
 def lobby_keyboard(code: str, is_host: bool) -> InlineKeyboardMarkup:
     rows = [[InlineKeyboardButton(text="🚪 Покинуть отряд", callback_data=f"lobby_leave:{code}")]]
     if is_host:
@@ -225,15 +233,13 @@ async def timeout_round(bot, lobby):
     await score_question(bot, lobby)
 
 
-@router.message(F.text & ~F.text.startswith("/"))
+@router.message(F.text & ~F.text.startswith("/"), in_active_lobby)
 async def handle_lobby_answer(message: Message):
     code = USER_LOBBY.get(message.from_user.id)
     if not code:
         return
     lobby = get_lobby(code)
-    if not lobby or not lobby.started:
-        return
-    if lobby.question_closed:
+    if not lobby or not lobby.started or lobby.question_closed:
         return
 
     uid = message.from_user.id
@@ -307,7 +313,6 @@ async def score_question(bot, lobby):
         lobby.scores[uid] += pts
         lobby.round_scores[uid] += pts
         add_result(uid, pts > 0, pts)
-
         results[uid] = (year_ok, event_ok, pts)
 
     await send_correct_answer(bot, lobby, q, results)

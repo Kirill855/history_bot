@@ -5,26 +5,43 @@ def normalize(text: str) -> str:
     text = re.sub(r"[^\w\s]", " ", text)
     return " ".join(text.split())
 
+def _stem(word: str) -> str:
+    """Грубое отсечение русских падежных окончаний для сравнения слов."""
+    word = word.lower().replace("ё", "е")
+    endings = (
+        "иями", "ями", "ами", "ого", "его", "ому", "ему", "ыми", "ими",
+        "ов", "ев", "ей", "ой", "ий", "ый", "ая", "яя", "ое", "ее", "ые", "ие",
+        "ам", "ям", "ах", "ях", "ом", "ем", "ую", "юю", "ого", "его",
+        "а", "я", "о", "е", "у", "ю", "ы", "и", "ь", "й"
+    )
+    for end in endings:
+        if len(word) > len(end) + 2 and word.endswith(end):
+            return word[:-len(end)]
+    return word
+
 def check_year(user_year: int, correct_year: int, tolerance: int = 0) -> bool:
     return abs(user_year - correct_year) <= tolerance
 
 def check_event(user_text: str, keywords: list[str]) -> bool:
-    u_words = set(normalize(user_text).split())
-    u_norm = normalize(user_text)
+    user_norm = normalize(user_text)
+    user_words = user_norm.split()
+    user_stems = {_stem(w) for w in user_words if len(w) >= 3}
+
     for kw in keywords:
         if not kw.strip():
             continue
         kw_norm = normalize(kw)
-        if " " not in kw_norm:
-            if kw_norm in u_words:
-                return True
-        else:
-            if kw_norm in u_norm:
-                return True
+        if kw_norm in user_norm:
+            return True
+
+        kw_words = [w for w in kw_norm.split() if len(w) >= 3]
+        if kw_words and all(_stem(w) in user_stems for w in kw_words):
+            return True
+
     return False
 
 def parse_year(text: str):
-    m = re.search(r"\b(1\d{3}|20\d{2})\b", text)
+    m = re.search(r"\b(\d{3,4})\b", text)
     return int(m.group(1)) if m else None
 
 def plural_points(n: int) -> str:
