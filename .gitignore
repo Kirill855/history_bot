@@ -1,0 +1,8 @@
+.env
+game.db
+images/
+venv/
+__pycache__/
+*.pyc
+cfw.session
+.andro_cfw/
