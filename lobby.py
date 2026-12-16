@@ -22,7 +22,9 @@ class Lobby:
     started: bool = False
 
     current_qid: Optional[int] = None
-    answers: dict = field(default_factory=dict)
+    answers_year: dict = field(default_factory=dict)
+    answers_event: dict = field(default_factory=dict)
+    stage: dict = field(default_factory=dict)
     question_closed: bool = False
 
     scores: dict = field(default_factory=dict)
@@ -52,10 +54,12 @@ class Lobby:
         self.players.pop(user_id, None)
         self.scores.pop(user_id, None)
         self.round_scores.pop(user_id, None)
-        self.answers.pop(user_id, None)
+        self.answers_year.pop(user_id, None)
+        self.answers_event.pop(user_id, None)
+        self.stage.pop(user_id, None)
 
     def all_answered(self) -> bool:
-        return len(self.answers) >= len(self.players)
+        return len(self.answers_event) >= len(self.players)
 
     def pick_question(self):
         pool = [q for q in get_all_questions() if q["id"] not in self.used_questions]
@@ -64,7 +68,9 @@ class Lobby:
         q = random.choice(pool)
         self.current_qid = q["id"]
         self.used_questions.add(q["id"])
-        self.answers.clear()
+        self.answers_year.clear()
+        self.answers_event.clear()
+        self.stage.clear()
         self.question_closed = False
         return q
 
@@ -83,7 +89,6 @@ class Lobby:
         self.cancel_timer()
         self.timer_task = asyncio.create_task(coro)
 
-# Глобальное хранилище
 LOBBIES: dict = {}
 USER_LOBBY: dict = {}
 
