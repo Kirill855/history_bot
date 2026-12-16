@@ -122,7 +122,13 @@ async def send_solo_question(message: Message, state: FSMContext):
 
     q = random.choice(pool)
     used.add(q["id"])
-    await state.update_data(current_qid=q["id"], used_ids=list(used), user_year=None, user_event=None)
+    await state.update_data(
+        current_qid=q["id"],
+        used_ids=list(used),
+        user_year=None,
+        user_event=None,
+        question_closed=False,
+    )
     await state.set_state(SoloGame.waiting_event)
 
     try:
@@ -156,8 +162,9 @@ async def solo_timeout(message: Message, state: FSMContext, qid: int):
         return
 
     data = await state.get_data()
-    if data.get("current_qid") != qid or not data.get("in_game"):
+    if data.get("current_qid") != qid or not data.get("in_game") or data.get("question_closed"):
         return
+    await state.update_data(question_closed=True)
 
     q = get_question(qid)
     if not q:
@@ -165,36 +172,42 @@ async def solo_timeout(message: Message, state: FSMContext, qid: int):
         return
 
     event_text = data.get("user_event")
+    year_val = data.get("user_year")
     year_ok = False
     event_ok = False
     points = 0
 
+    keywords = [k for k in (q["keywords"] or "").split(",") if k.strip()]
+    if q["event"]:
+        keywords.append(q["event"])
+
     if event_text:
-        keywords = [k for k in (q["keywords"] or "").split(",") if k.strip()]
-        if q["event"]:
-            keywords.append(q["event"])
         event_ok = check_event(event_text, keywords)
         if event_ok:
             points += POINTS_EVENT
 
-    # год при таймауте не введён — year_ok остаётся False
-    add_result(message.from_user.id, points > 0, points)
+    if year_val:
+        year_ok = check_year(year_val, q["year"], q["year_tolerance"])
+        if year_ok:
+            points += POINTS_YEAR
 
-    if event_text and event_ok:
-        await message.answer(
-            f"⏰ Время вышло! Год не введён.\n\n"
-            f"📝 Событие верное (+{POINTS_EVENT})\n\n"
-            f"📜 Правильный ответ:\n"
-            f"📅 {q['year']}\n"
-            f"📝 {q['event']}"
-        )
+    if points > 0:
+        add_result(message.from_user.id, True, points)
     else:
-        await message.answer(
-            f"⏰ Время вышло! 0 баллов.\n\n"
-            f"📜 Правильный ответ:\n"
-            f"📅 {q['year']}\n"
-            f"📝 {q['event']}"
-        )
+        add_result(message.from_user.id, False, 0)
+    mark_answered(message.from_user.id, q["id"])
+
+    lines = [
+        "⏰ Время вышло!",
+        f"📅 Год: {'✔' if year_ok else '✘'}",
+        f"📝 Событие: {'✔' if event_ok else '✘'}",
+        f"🏆 Итого: +{plural_points(points)}",
+        "",
+        "📜 Правильный ответ:",
+        f"📅 {q['year']}",
+        f"📝 {q['event']}",
+    ]
+    await message.answer("\n".join(lines))
 
     await state.update_data(user_year=None, user_event=None)
     await advance_solo(message, state, points=points)
@@ -213,7 +226,6 @@ async def handle_solo_event(message: Message, state: FSMContext):
         await message.answer("🤔 Слишком короткий ответ. Введи событие.")
         return
 
-    # НЕ проверяем событие сейчас — только сохраняем
     await state.update_data(user_event=event_text)
     await state.set_state(SoloGame.waiting_year)
     await message.answer(
@@ -231,6 +243,9 @@ async def handle_solo_year(message: Message, state: FSMContext):
     if not data.get("in_game"):
         return
 
+    if data.get("question_closed"):
+        return
+
     q = get_question(data.get("current_qid"))
     if not q:
         await state.clear()
@@ -244,7 +259,7 @@ async def handle_solo_year(message: Message, state: FSMContext):
         return
 
     rest = text.replace(str(year), "").strip(" —-–:.,")
-    if rest and not rest.lower() in ("г", "г.", "год", "году", "гг"):
+    if rest and rest.lower() not in ("г", "г.", "год", "году", "гг"):
         await message.answer("🤔 Введи только год, без лишних слов. Например: 1961")
         return
 
@@ -252,8 +267,9 @@ async def handle_solo_year(message: Message, state: FSMContext):
     if task and not task.done():
         task.cancel()
 
-    event_text = data.get("user_event") or ""
+    await state.update_data(question_closed=True)
 
+    event_text = data.get("user_event") or ""
     keywords = [k for k in (q["keywords"] or "").split(",") if k.strip()]
     if q["event"]:
         keywords.append(q["event"])

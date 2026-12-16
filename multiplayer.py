@@ -19,8 +19,6 @@ from handlers import POINTS_YEAR, POINTS_EVENT
 router = Router()
 
 
-# ---------- Вспомогательные ----------
-
 def lobby_keyboard(code: str, is_host: bool) -> InlineKeyboardMarkup:
     rows = [[InlineKeyboardButton(text="🚪 Покинуть отряд", callback_data=f"lobby_leave:{code}")]]
     if is_host:
@@ -41,8 +39,6 @@ def lobby_text(lobby) -> str:
         f"Пригласи соратников: /join {lobby.code}"
     )
 
-
-# ---------- Создание / вход ----------
 
 @router.message(Command("multiplayer"))
 async def cmd_multiplayer(message: Message):
@@ -111,8 +107,6 @@ async def cmd_leave(message: Message):
                 pass
 
 
-# ---------- Inline-кнопки лобби ----------
-
 @router.callback_query(F.data.startswith("lobby_start:"))
 async def cb_start(callback: CallbackQuery):
     code = callback.data.split(":", 1)[1]
@@ -168,8 +162,6 @@ async def cb_leave(callback: CallbackQuery):
                 pass
 
 
-# ---------- Отправка вопроса ----------
-
 async def send_question(bot, lobby):
     q = lobby.pick_question()
     if not q:
@@ -208,8 +200,6 @@ async def send_question(bot, lobby):
     lobby.start_timer(timeout_round(bot, lobby))
 
 
-# ---------- Таймаут ----------
-
 async def timeout_round(bot, lobby):
     try:
         await asyncio.sleep(QUESTION_TIMEOUT)
@@ -225,7 +215,7 @@ async def timeout_round(bot, lobby):
             if uid in lobby.answers_event:
                 await bot.send_message(
                     uid,
-                    "⏰ Время вышло! Год не введён — засчитывается только событие, если оно верное."
+                    "⏰ Время вышло! Год не введён — проверяется введённое событие."
                 )
             else:
                 await bot.send_message(uid, "⏰ Время вышло! 0 баллов за это видение.")
@@ -234,8 +224,6 @@ async def timeout_round(bot, lobby):
 
     await score_question(bot, lobby)
 
-
-# ---------- Приём ответов ----------
 
 @router.message(F.text & ~F.text.startswith("/"))
 async def handle_lobby_answer(message: Message):
@@ -256,7 +244,6 @@ async def handle_lobby_answer(message: Message):
         if len(text.strip()) < 2:
             await message.answer("🤔 Слишком короткий ответ. Введи событие.")
             return
-        # НЕ проверяем событие сейчас — только сохраняем
         lobby.answers_event[uid] = text.strip()
         lobby.stage[uid] = "year"
         await message.answer(
@@ -272,7 +259,7 @@ async def handle_lobby_answer(message: Message):
             await message.answer("🤔 Введи год числом (3–4 цифры), например 1961 или 453")
             return
         rest = text.replace(str(year), "").strip(" —-–:.,")
-        if rest and not rest.lower() in ("г", "г.", "год", "году", "гг"):
+        if rest and rest.lower() not in ("г", "г.", "год", "году", "гг"):
             await message.answer("🤔 Введи только год, без лишних слов. Например: 1961")
             return
         lobby.answers_year[uid] = str(year)
@@ -289,8 +276,6 @@ async def handle_lobby_answer(message: Message):
 
     await message.answer("🤔 Что-то пошло не так. Жди следующий вопрос.")
 
-
-# ---------- Подсчёт вопроса ----------
 
 async def score_question(bot, lobby):
     if lobby.question_closed:
@@ -319,10 +304,8 @@ async def score_question(bot, lobby):
         event_ok = check_event(event_text, keywords) if event_text else False
         pts = (POINTS_YEAR if year_ok else 0) + (POINTS_EVENT if event_ok else 0)
 
-        # Начисляем игровые очки
         lobby.scores[uid] += pts
         lobby.round_scores[uid] += pts
-        # И в общую статистику — ровно один раз
         add_result(uid, pts > 0, pts)
 
         results[uid] = (year_ok, event_ok, pts)
@@ -383,8 +366,6 @@ async def send_correct_answer(bot, lobby, q, results):
         except Exception:
             pass
 
-
-# ---------- Завершение раунда / тай-брейк / игры ----------
 
 async def after_round_finished(bot, lobby):
     leaders = lobby.leaders()
