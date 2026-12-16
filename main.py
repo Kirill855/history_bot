@@ -1,35 +1,63 @@
-import re
+import asyncio
+import logging
+import os
+import sys
 
-def normalize(text: str) -> str:
-    text = text.lower().replace("ё", "е")
-    text = re.sub(r"[^\w\s]", " ", text)
-    return " ".join(text.split())
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    stream=sys.stdout,
+)
 
-def check_year(user_year: int, correct_year: int, tolerance: int = 0) -> bool:
-    return abs(user_year - correct_year) <= tolerance
+from aiogram import Bot, Dispatcher
+from aiogram.fsm.storage.memory import MemoryStorage
+from aiohttp import web
 
-def check_event(user_text: str, keywords: list[str]) -> bool:
-    u_words = set(normalize(user_text).split())
-    u_norm = normalize(user_text)
-    for kw in keywords:
-        if not kw.strip():
-            continue
-        kw_norm = normalize(kw)
-        if " " not in kw_norm:
-            if kw_norm in u_words:
-                return True
-        else:
-            if kw_norm in u_norm:
-                return True
-    return False
+from config import BOT_TOKEN
+from db import init_db
+from handlers import router as game_router
+from admin import router as admin_router
+from multiplayer import router as mp_router
 
-def parse_year(text: str):
-    m = re.search(r"\b(\d{3,4})\b", text)
-    return int(m.group(1)) if m else None
+bot = Bot(token=BOT_TOKEN)
+dp = Dispatcher(storage=MemoryStorage())
 
-def plural_points(n: int) -> str:
-    if n % 10 == 1 and n % 100 != 11:
-        return f"{n} балл"
-    if 2 <= n % 10 <= 4 and not (12 <= n % 100 <= 14):
-        return f"{n} балла"
-    return f"{n} баллов"
+dp.include_router(admin_router)
+dp.include_router(mp_router)
+dp.include_router(game_router)
+
+# ---------- HTTP health endpoint для Render / UptimeRobot ----------
+
+async def health(request):
+    return web.Response(text="ok")
+
+async def start_http_server():
+    app = web.Application()
+    app.router.add_get("/", health)
+    app.router.add_get("/health", health)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    port = int(os.environ.get("PORT", 8080))
+    site = web.TCPSite(runner, "0.0.0.0", port)
+    await site.start()
+    logging.info(f"HTTP health server started on :{port}")
+
+# ---------- Запуск ----------
+
+async def main():
+    logging.info("Starting bot...")
+    if not BOT_TOKEN:
+        logging.error("BOT_TOKEN is not set!")
+        return
+    init_db()
+    logging.info("DB initialized")
+    await start_http_server()
+    logging.info("Starting polling...")
+    await dp.start_polling(bot)
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except Exception as e:
+        logging.exception(f"Fatal error: {e}")
+        raise
