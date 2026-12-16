@@ -182,15 +182,15 @@ async def send_question(bot, lobby):
         )
 
     for uid in lobby.players:
-        lobby.stage[uid] = "year"
+        lobby.stage[uid] = "event"
         try:
             await bot.send_photo(
                 uid,
                 FSInputFile(q["image_path"]),
                 caption=(
                     f"{header}\n\n"
-                    f"📅 **Шаг 1 из 2.** Введи год события.\n"
-                    f"Например: `1961`\n"
+                    f"📝 **Шаг 1 из 2.** Введи событие.\n"
+                    f"Например: `полёт Гагарина в космос`\n"
                     f"⏱ {QUESTION_TIMEOUT} сек."
                 ),
             )
@@ -210,13 +210,13 @@ async def timeout_round(bot, lobby):
     if lobby.question_closed:
         return
 
-    not_answered = [uid for uid in lobby.players if uid not in lobby.answers_event]
+    not_answered = [uid for uid in lobby.players if uid not in lobby.answers_year]
     for uid in not_answered:
         try:
-            if uid in lobby.answers_year:
+            if uid in lobby.answers_event:
                 await bot.send_message(
                     uid,
-                    "⏰ **Время вышло!** Событие не введено — засчитывается только год."
+                    "⏰ **Время вышло!** Год не введён — засчитывается только событие."
                 )
             else:
                 await bot.send_message(uid, "⏰ **Время вышло!** 0 баллов за это видение.")
@@ -239,40 +239,32 @@ async def handle_lobby_answer(message: Message):
         return
 
     uid = message.from_user.id
-    stage = lobby.stage.get(uid, "year")
+    stage = lobby.stage.get(uid, "event")
     text = message.text or ""
+
+    if stage == "event":
+        if len(text.strip()) < 2:
+            await message.answer("🤔 Слишком короткий ответ. Введи событие.")
+            return
+        lobby.answers_event[uid] = text.strip()
+        lobby.stage[uid] = "year"
+        await message.answer(
+            f"📝 Событие принято: **{text.strip()}**\n\n"
+            f"📅 **Шаг 2 из 2.** Теперь введи год.\n"
+            f"Например: `1961`"
+        )
+        return
 
     if stage == "year":
         year = parse_year(text)
         if year is None:
-            await message.answer("🤔 Не вижу год. Введи число, например `1961`")
+            await message.answer("🤔 Введи год числом (3–4 цифры), например `1961` или `453`")
             return
-
         rest = text.replace(str(year), "").strip(" —-–:.,")
-        if len(rest) >= 3:
-            lobby.answers_year[uid] = str(year)
-            lobby.answers_event[uid] = rest
-            lobby.stage[uid] = "done"
-            await message.answer("✅ Ответ принят (год и событие). Ждём соратников...")
-            if lobby.all_answered():
-                lobby.cancel_timer()
-                await score_question(message.bot, lobby)
+        if rest and not rest.lower() in ("г", "г.", "год", "году", "гг"):
+            await message.answer("🤔 Введи только год, без лишних слов. Например: `1961`")
             return
-
         lobby.answers_year[uid] = str(year)
-        lobby.stage[uid] = "event"
-        await message.answer(
-            f"📅 Год принят: **{year}**\n\n"
-            f"📝 **Шаг 2 из 2.** Теперь введи событие.\n"
-            f"Например: `полёт Гагарина в космос`"
-        )
-        return
-
-    if stage == "event":
-        if uid in lobby.answers_event:
-            await message.answer("📜 Ты уже дал ответ. Ждём соратников.")
-            return
-        lobby.answers_event[uid] = text
         lobby.stage[uid] = "done"
         await message.answer("✅ Ответ принят. Ждём соратников...")
         if lobby.all_answered():
@@ -325,7 +317,7 @@ async def score_question(bot, lobby):
         y, e, pts = results[uid]
         if uid in lobby.answers_year or uid in lobby.answers_event:
             lines.append(
-                f"{name} — год:{'✔' if y else '✘'} событие:{'✔' if e else '✘'} (+{pts})"
+                f"{name} — событие:{'✔' if e else '✘'} год:{'✔' if y else '✘'} (+{pts})"
             )
         else:
             lines.append(f"{name} — не ответил (0)")
@@ -359,15 +351,15 @@ async def send_correct_answer(bot, lobby, q, results):
         f"📝 {q['event']}",
         "",
     ]
-    if year_winners:
-        lines.append(f"🎯 Год угадали: {', '.join(year_winners)}")
-    else:
-        lines.append("🎯 Год не угадал никто")
-
     if event_winners:
         lines.append(f"🎯 Событие угадали: {', '.join(event_winners)}")
     else:
         lines.append("🎯 Событие не угадал никто")
+
+    if year_winners:
+        lines.append(f"🎯 Год угадали: {', '.join(year_winners)}")
+    else:
+        lines.append("🎯 Год не угадал никто")
 
     text = "\n".join(lines)
     for uid in lobby.players:

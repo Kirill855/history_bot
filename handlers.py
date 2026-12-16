@@ -21,8 +21,8 @@ SOLO_TIMEOUT = QUESTION_TIMEOUT
 SOLO_TIMERS: dict = {}
 
 class SoloGame(StatesGroup):
-    waiting_year = State()
     waiting_event = State()
+    waiting_year = State()
 
 # ---------- Команды ----------
 
@@ -32,7 +32,7 @@ async def cmd_start(message: Message):
     await message.answer(
         "🏛 **Хронограф** приветствует тебя, странник!\n\n"
         "Ты попал в машину времени. Я буду показывать тебе образы минувших эпох — "
-        "а ты попробуй узнать, **когда** и **что** произошло.\n\n"
+        "а ты попробуй узнать, **что** произошло и **когда**.\n\n"
         "📜 **Свиток команд:**\n"
         "🎯 /play — одиночное путешествие во времени\n"
         "👥 /multiplayer — созвать соратников (до 5)\n"
@@ -41,8 +41,8 @@ async def cmd_start(message: Message):
         "🛑 /stop — прервать путешествие\n"
         "📊 /score — твоя летопись\n\n"
         "⚔️ **Правила:**\n"
-        "📅 Верный год — 1 балл\n"
         "📝 Верное событие — 1 балл\n"
+        "📅 Верный год — 1 балл\n"
         "🏆 Победитель — тот, кто наберёт больше всех баллов.\n"
         "При равенстве — **дополнительный раунд**.\n\n"
         "Да начнётся путешествие! 🕰"
@@ -70,7 +70,7 @@ async def cmd_play(message: Message, state: FSMContext):
         await message.answer("🕰 Путешествие уже идёт. Отвечай или /stop для отмены.")
         return
 
-    await state.set_state(SoloGame.waiting_year)
+    await state.set_state(SoloGame.waiting_event)
     await state.update_data(
         in_game=True,
         round_num=1,
@@ -117,7 +117,7 @@ async def send_solo_question(message: Message, state: FSMContext):
     q = random.choice(pool)
     used.add(q["id"])
     await state.update_data(current_qid=q["id"], used_ids=list(used), user_year=None, user_event=None)
-    await state.set_state(SoloGame.waiting_year)
+    await state.set_state(SoloGame.waiting_event)
 
     try:
         await message.answer_photo(
@@ -125,8 +125,8 @@ async def send_solo_question(message: Message, state: FSMContext):
             caption=(
                 f"🏛 **Эпоха {data['round_num']}/{ROUNDS_PER_GAME}** · "
                 f"видение {data['question_in_round']}/{QUESTIONS_PER_ROUND}\n\n"
-                f"📅 **Шаг 1 из 2.** Введи год события.\n"
-                f"Например: `1961`\n"
+                f"📝 **Шаг 1 из 2.** Введи событие.\n"
+                f"Например: `полёт Гагарина в космос`\n"
                 f"⏱ {SOLO_TIMEOUT} сек."
             ),
         )
@@ -157,15 +157,18 @@ async def solo_timeout(message: Message, state: FSMContext, qid: int):
         await advance_solo(message, state, points=0)
         return
 
-    user_year = data.get("user_year")
-    if user_year:
-        year_ok = check_year(user_year, q["year"], q["year_tolerance"])
-        pts = POINTS_YEAR if year_ok else 0
+    user_event = data.get("user_event")
+    if user_event:
+        keywords = [k for k in (q["keywords"] or "").split(",") if k.strip()]
+        if q["event"]:
+            keywords.append(q["event"])
+        event_ok = check_event(user_event, keywords)
+        pts = POINTS_EVENT if event_ok else 0
         add_result(message.from_user.id, pts > 0, pts)
         if pts:
             await message.answer(
-                f"⏰ **Время вышло!** Событие не введено.\n\n"
-                f"📅 Год верный (+{POINTS_YEAR})\n\n"
+                f"⏰ **Время вышло!** Год не введён.\n\n"
+                f"📝 Событие верное (+{POINTS_EVENT})\n\n"
                 f"📜 **Правильный ответ:**\n"
                 f"📅 **{q['year']}**\n"
                 f"📝 {q['event']}"
@@ -188,37 +191,29 @@ async def solo_timeout(message: Message, state: FSMContext, qid: int):
         )
         await advance_solo(message, state, points=0)
 
-@router.message(SoloGame.waiting_year)
-async def handle_solo_year(message: Message, state: FSMContext):
+@router.message(SoloGame.waiting_event)
+async def handle_solo_event(message: Message, state: FSMContext):
     if message.from_user.id in USER_LOBBY:
         return
     data = await state.get_data()
     if not data.get("in_game"):
         return
 
-    text = message.text or ""
-    year = parse_year(text)
-    if year is None:
-        await message.answer("🤔 Не вижу год. Введи число, например `1961`")
+    event_text = (message.text or "").strip()
+    if len(event_text) < 2:
+        await message.answer("🤔 Слишком короткий ответ. Введи событие.")
         return
 
-    rest = text.replace(str(year), "").strip(" —-–:.,")
-    if len(rest) >= 3:
-        await state.update_data(user_year=year, user_event=rest)
-        await state.set_state(SoloGame.waiting_event)
-        await handle_solo_event(message, state)
-        return
-
-    await state.update_data(user_year=year)
-    await state.set_state(SoloGame.waiting_event)
+    await state.update_data(user_event=event_text)
+    await state.set_state(SoloGame.waiting_year)
     await message.answer(
-        f"📅 Год принят: **{year}**\n\n"
-        f"📝 **Шаг 2 из 2.** Теперь введи событие.\n"
-        f"Например: `полёт Гагарина в космос`"
+        f"📝 Событие принято: **{event_text}**\n\n"
+        f"📅 **Шаг 2 из 2.** Теперь введи год.\n"
+        f"Например: `1961`"
     )
 
-@router.message(SoloGame.waiting_event)
-async def handle_solo_event(message: Message, state: FSMContext):
+@router.message(SoloGame.waiting_year)
+async def handle_solo_year(message: Message, state: FSMContext):
     if message.from_user.id in USER_LOBBY:
         return
     data = await state.get_data()
@@ -231,18 +226,28 @@ async def handle_solo_event(message: Message, state: FSMContext):
         await message.answer("⚠️ Что-то пошло не так. /play — начать заново.")
         return
 
+    text = (message.text or "").strip()
+    year = parse_year(text)
+    if year is None:
+        await message.answer("🤔 Введи год числом (3–4 цифры), например `1961` или `453`")
+        return
+
+    rest = text.replace(str(year), "").strip(" —-–:.,")
+    if rest and not rest.lower() in ("г", "г.", "год", "году", "гг"):
+        await message.answer("🤔 Введи только год, без лишних слов. Например: `1961`")
+        return
+
     task = SOLO_TIMERS.pop(message.from_user.id, None)
     if task and not task.done():
         task.cancel()
 
-    user_year = data.get("user_year")
-    event_text = data.get("user_event") or (message.text or "")
+    event_text = data.get("user_event") or ""
 
     keywords = [k for k in (q["keywords"] or "").split(",") if k.strip()]
     if q["event"]:
         keywords.append(q["event"])
 
-    year_ok = check_year(user_year, q["year"], q["year_tolerance"])
+    year_ok = check_year(year, q["year"], q["year_tolerance"])
     event_ok = check_event(event_text, keywords)
     points = (POINTS_YEAR if year_ok else 0) + (POINTS_EVENT if event_ok else 0)
 
