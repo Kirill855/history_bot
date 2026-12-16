@@ -11,8 +11,10 @@ ROUNDS_PER_GAME = 3
 QUESTIONS_PER_ROUND = 5
 QUESTION_TIMEOUT = 45
 
+
 def make_code() -> str:
     return "".join(random.choices(string.ascii_uppercase + string.digits, k=4))
+
 
 @dataclass
 class Lobby:
@@ -59,7 +61,7 @@ class Lobby:
         self.stage.pop(user_id, None)
 
     def all_answered(self) -> bool:
-        return len(self.answers_event) >= len(self.players)
+        return len(self.answers_year) >= len(self.players)
 
     def pick_question(self):
         pool = [q for q in get_all_questions() if q["id"] not in self.used_questions]
@@ -89,8 +91,10 @@ class Lobby:
         self.cancel_timer()
         self.timer_task = asyncio.create_task(coro)
 
+
 LOBBIES: dict = {}
 USER_LOBBY: dict = {}
+
 
 def create_lobby(host_id: int, host_name: str) -> Lobby:
     code = make_code()
@@ -102,8 +106,10 @@ def create_lobby(host_id: int, host_name: str) -> Lobby:
     USER_LOBBY[host_id] = code
     return lobby
 
+
 def get_lobby(code: str) -> Optional[Lobby]:
     return LOBBIES.get(code)
+
 
 def delete_lobby(code: str):
     lobby = LOBBIES.pop(code, None)
@@ -111,6 +117,7 @@ def delete_lobby(code: str):
         lobby.cancel_timer()
         for uid in lobby.players:
             USER_LOBBY.pop(uid, None)
+
 
 def leave_lobby(user_id: int):
     code = USER_LOBBY.get(user_id)
